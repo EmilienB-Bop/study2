@@ -52,6 +52,9 @@ if (!isComputer()) {
   // Mémorisation de la hauteur choisie (ou previewée) pour l'aperçu de pulsation
   let lastChosenPitchIsHigh = true;
 
+  // Stockage du vrai nombre de rebonds du dernier essai d'entraînement
+  window._lastTrainingTrueRebounds = null;
+
   // ─── PLAN FACTORIEL DES CONDITIONS DE STIMULUS INATTENDU ────────────────────
   // Stimulus inattendu : toujours un rond ('circle') noir ('black'), croisement :
   //    - vitesse : 'slow' (-80 px/s) vs 'fast' (-200 px/s)
@@ -184,7 +187,7 @@ if (!isComputer()) {
   function playPulsePreview(hz, isHigh) {
     clearPulsePreviewTimers();
     const intervalMs = Math.round(1000 / hz);
-    const repetitions = 4; // ~2 s à 2 Hz, ~1 s à 4 Hz
+    const repetitions = 4;
     for (let k = 0; k < repetitions; k++) {
       const tId = setTimeout(() => {
         playPitch(isHigh);
@@ -198,6 +201,80 @@ if (!isComputer()) {
     playPitch(currentPitch === 'high');
     if (onRebound) onRebound(shape, currentPitch);
     shape.pitch = Math.random() < 0.5 ? 'high' : 'low';
+  }
+
+  // ─── HELPER SAISIE NUMÉRIQUE STRICTE DU COMPTAGE ────────────────────────────
+  function buildReboundCountTrial(config) {
+    return {
+      type: jsPsychHtmlButtonResponse,
+      stimulus: `
+        <div style="max-width:460px;margin:auto;text-align:center;">
+          ${config.preamble}
+          <label for="rebound-count-input" style="display:block;margin:14px 0 8px;font-weight:600;">
+            Nombre de rebonds :
+          </label>
+          <input
+            id="rebound-count-input"
+            type="number"
+            inputmode="numeric"
+            min="0"
+            max="60"
+            step="1"
+            required
+            placeholder="0"
+            style="width:120px;padding:10px;font-size:1.2rem;text-align:center;border:2px solid #94a3b8;border-radius:8px;"
+          />
+          <p id="rebound-error-msg" style="color:#b91c1c;font-size:0.9rem;min-height:1.3em;margin-top:8px;"></p>
+        </div>
+      `,
+      choices: ["Valider"],
+      button_html: '<button id="rebound-submit-btn" class="jspsych-btn" disabled>%choice%</button>',
+      data: config.data || {},
+      on_load: function () {
+        const input = document.getElementById("rebound-count-input");
+        const btn = document.getElementById("rebound-submit-btn");
+        const err = document.getElementById("rebound-error-msg");
+
+        function validate() {
+          const raw = input.value.trim();
+          const isValidInt = /^\d+$/.test(raw);
+          const num = isValidInt ? parseInt(raw, 10) : NaN;
+
+          if (raw === "") {
+            btn.disabled = true;
+            err.textContent = "";
+          } else if (!isValidInt || num < 0 || num > 60) {
+            btn.disabled = true;
+            err.textContent = "Veuillez saisir un nombre entier entre 0 et 60.";
+          } else {
+            btn.disabled = false;
+            err.textContent = "";
+            window._validatedReboundCount = num;
+          }
+        }
+
+        input.addEventListener("keydown", (e) => {
+          if (["e", "E", "+", "-", ".", ","].includes(e.key)) {
+            e.preventDefault();
+          }
+          if (e.key === "Enter" && !btn.disabled) {
+            e.preventDefault();
+            btn.click();
+          }
+        });
+
+        input.addEventListener("input", validate);
+        input.focus();
+      },
+      on_finish: function (data) {
+        const val = typeof window._validatedReboundCount === "number" ? window._validatedReboundCount : null;
+        window._validatedReboundCount = null;
+        data.participant_rebound_count = val;
+        if (config.onFinishExtra) {
+          config.onFinishExtra(data, val);
+        }
+      }
+    };
   }
 
   // ─── 0. NOTICE DE CONSENTEMENT COMPLÈTE ────────────────────────────────────
@@ -568,34 +645,70 @@ if (!isComputer()) {
     }
   });
 
-  // ─── SVG HELPERS POUR QUESTIONS IB (PITCH / PULSE / VITESSE) ──────────────
-  function getSpeedSVG(speedVal, size) {
+  // ─── VIGNETTES & SVG HELPERS POUR QUESTIONS IB (PITCH / PULSE / VITESSE) ───
+  let activeSpeedThumbCleanups = [];
+  function cleanupSpeedThumbnails() {
+    activeSpeedThumbCleanups.forEach(fn => fn());
+    activeSpeedThumbCleanups = [];
+  }
+
+  function createSpeedThumbnailElement(speedVal, size) {
     const s = size || 90;
-    const cx = s / 2, cy = s / 2, r = s * 0.22;
     const bg = "#525252";
-    if (speedVal === 'slow') {
-      return `
-        <svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}">
-          <rect width="${s}" height="${s}" fill="${bg}" rx="6"/>
-          <circle cx="${cx + 8}" cy="${cy}" r="${r}" fill="#e2e8f0"/>
-          <line x1="${cx - 6}" y1="${cy}" x2="${cx - 24}" y2="${cy}" stroke="#e2e8f0" stroke-width="2.5" stroke-linecap="round"/>
-          <polyline points="${cx - 19},${cy - 5} ${cx - 25},${cy} ${cx - 19},${cy + 5}" fill="none" stroke="#e2e8f0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      `;
+    if (speedVal === 'slow' || speedVal === 'fast') {
+      const canvas = document.createElement("canvas");
+      canvas.width = s;
+      canvas.height = s;
+      canvas.style.cssText = `width:${s}px;height:${s}px;border-radius:6px;display:block;background:${bg};`;
+      const ctx = canvas.getContext("2d");
+      const r = 8;
+      const vx = speedVal === 'fast' ? -52 : -20.8;
+      let x = s - r - 4;
+      const y = s / 2;
+      let lastT = performance.now();
+      let rafId = null;
+      let stopped = false;
+
+      function step(now) {
+        if (stopped) return;
+        const dt = Math.min((now - lastT) / 1000, 0.05);
+        lastT = now;
+        x += vx * dt;
+        if (x - r < 0) {
+          x = s + r;
+        }
+
+        ctx.clearRect(0, 0, s, s);
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, s, s);
+
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+        ctx.lineWidth = 2;
+        const trailLen = speedVal === 'fast' ? 28 : 11;
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + r + trailLen, y);
+        ctx.stroke();
+
+        ctx.fillStyle = "#000000";
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        rafId = requestAnimationFrame(step);
+      }
+
+      rafId = requestAnimationFrame(step);
+      activeSpeedThumbCleanups.push(() => {
+        stopped = true;
+        if (rafId) cancelAnimationFrame(rafId);
+      });
+      return canvas;
     }
-    if (speedVal === 'fast') {
-      return `
-        <svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}">
-          <rect width="${s}" height="${s}" fill="${bg}" rx="6"/>
-          <circle cx="${cx + 12}" cy="${cy}" r="${r}" fill="#e2e8f0"/>
-          <line x1="${cx + 2}" y1="${cy - 8}" x2="${cx - 28}" y2="${cy - 8}" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
-          <polyline points="${cx - 22},${cy - 13} ${cx - 29},${cy - 8} ${cx - 22},${cy - 3}" fill="none" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-          <line x1="${cx + 2}" y1="${cy + 8}" x2="${cx - 28}" y2="${cy + 8}" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
-          <polyline points="${cx - 22},${cy + 3} ${cx - 29},${cy + 8} ${cx - 22},${cy + 13}" fill="none" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      `;
-    }
-    return `<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}"><rect width="${s}" height="${s}" fill="${bg}" rx="6"/><line x1="14" y1="14" x2="${s-14}" y2="${s-14}" stroke="#aaa" stroke-width="3"/><line x1="${s-14}" y1="14" x2="14" y2="${s-14}" stroke="#aaa" stroke-width="3"/><text x="${cx}" y="${s - 10}" text-anchor="middle" fill="#aaa" font-size="11">Rien vu</text></svg>`;
+
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = `<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}"><rect width="${s}" height="${s}" fill="${bg}" rx="6"/><line x1="14" y1="14" x2="${s-14}" y2="${s-14}" stroke="#aaa" stroke-width="3"/><line x1="${s-14}" y1="14" x2="14" y2="${s-14}" stroke="#aaa" stroke-width="3"/><text x="${s / 2}" y="${s - 10}" text-anchor="middle" fill="#aaa" font-size="11">Rien vu</text></svg>`;
+    return wrapper.firstElementChild;
   }
 
   function getPulseSVG(pulseVal, size) {
@@ -790,7 +903,7 @@ if (!isComputer()) {
       on_finish: function (data) { data.confidence_pulse = data.response; }
     });
 
-    // 3. VITESSE (slow / fast / none)
+    // 3. VITESSE (slow / fast / none) avec vignettes animées
     timeline.push({
       type: jsPsychHtmlButtonResponse,
       stimulus: `<p>Quelle était la <strong>vitesse</strong> de cet objet ?</p><div id="speed-options" style="display:flex;gap:16px;justify-content:center;"></div>`,
@@ -798,6 +911,7 @@ if (!isComputer()) {
       button_html: '<button class="jspsych-btn" disabled>%choice%</button>',
       data: { trial_number: trialNumber, question_type: "speed" },
       on_load: function () {
+        cleanupSpeedThumbnails();
         const btn = document.querySelector(".jspsych-btn");
         const container = document.getElementById("speed-options");
         const opts = [
@@ -808,7 +922,13 @@ if (!isComputer()) {
         opts.forEach(opt => {
           const w = document.createElement("div");
           w.style.cssText = "display:flex;flex-direction:column;align-items:center;cursor:pointer;padding:8px;border-radius:8px;border:2px solid transparent;";
-          w.innerHTML = `${getSpeedSVG(opt.val, 90)}<span style="font-size:0.85em;margin-top:4px;">${opt.lab}</span>`;
+          const thumbEl = createSpeedThumbnailElement(opt.val, 90);
+          const labelEl = document.createElement("span");
+          labelEl.style.cssText = "font-size:0.85em;margin-top:4px;";
+          labelEl.textContent = opt.lab;
+          w.appendChild(thumbEl);
+          w.appendChild(labelEl);
+
           w.onclick = () => {
             Array.from(container.children).forEach(d => { d.style.borderColor = "transparent"; d.style.backgroundColor = "transparent"; });
             w.style.borderColor = "#2ecc71"; w.style.backgroundColor = "rgba(46, 204, 113, 0.2)";
@@ -817,8 +937,13 @@ if (!isComputer()) {
           };
           container.appendChild(w);
         });
+
+        btn.addEventListener("click", () => {
+          cleanupSpeedThumbnails();
+        }, { once: true });
       },
       on_finish: function (data) {
+        cleanupSpeedThumbnails();
         data.participant_response_speed = window._selectedSpeed || null;
         window._selectedSpeed = null;
       }
@@ -990,13 +1115,20 @@ if (!isComputer()) {
         setTimeout(() => {
           isRunning = false;
           stopUnexpectedAudioLoop();
+          if (config.is_training) {
+            window._lastTrainingTrueRebounds = rebTarget;
+          }
         }, config.duration_ms - 500);
 
         window._currentTrialRebounds = () => rebTarget;
       },
       on_finish: function (data) {
         if (window._currentTrialRebounds) {
-          data.true_rebounds = window._currentTrialRebounds();
+          const finalRebounds = window._currentTrialRebounds();
+          data.true_rebounds = finalRebounds;
+          if (config.is_training) {
+            window._lastTrainingTrueRebounds = finalRebounds;
+          }
           window._currentTrialRebounds = null;
         }
       }
@@ -1017,22 +1149,21 @@ if (!isComputer()) {
   for (let trainIdx = 1; trainIdx <= 2; trainIdx++) {
     timeline.push(buildTrackingTrial({ trial_number: `train_${trainIdx}`, is_training: true, allowUS: false, duration_ms: 20000 }));
 
-    timeline.push({
-      type: jsPsychSurveyText,
+    timeline.push(buildReboundCountTrial({
       preamble: `<p>Combien de rebonds de disques <strong>rapides</strong> avec un son <strong>aigu</strong> avez-vous compté ?</p>`,
-      questions: [{ prompt: "Nombre de rebonds :", required: true }],
-      button_label: "Valider",
-      on_finish: function (data) {
-        const lastTrial = jsPsych.data.get().filter({ is_training: true }).last(1).values()[0];
-        const trueCount = lastTrial ? lastTrial.true_rebounds : 0;
-        const rep = parseInt(data.response.Q0, 10) || 0;
-        const precision = trueCount > 0 ? Math.max(0, 100 - (Math.abs(trueCount - rep) / trueCount) * 100) : (rep === 0 ? 100 : 0);
-        data.participant_rebound_count = rep;
+      data: { trial_number: `train_${trainIdx}`, is_training: true, question_type: "rebound_count_training" },
+      onFinishExtra: function (data, rep) {
+        const trueCount = typeof window._lastTrainingTrueRebounds === "number"
+          ? window._lastTrainingTrueRebounds
+          : 0;
+        const precision = trueCount > 0
+          ? Math.max(0, 100 - (Math.abs(trueCount - rep) / trueCount) * 100)
+          : (rep === 0 ? 100 : 0);
         data.true_rebounds = trueCount;
         data.precision = Math.round(precision);
         data.feedback_text = `Votre précision : <strong>${data.precision}%</strong> (Vous : ${rep}, Réel : ${trueCount}).`;
       }
-    });
+    }));
 
     timeline.push({
       type: jsPsychHtmlButtonResponse,
@@ -1064,16 +1195,10 @@ if (!isComputer()) {
     timeline.push(buildTrackingTrial({ trial_number: t, is_training: false, allowUS: hasUSTrial, duration_ms: 30000 }));
 
     if (t < 5) {
-      timeline.push({
-        type: jsPsychSurveyText,
+      timeline.push(buildReboundCountTrial({
         preamble: `<p>Combien de rebonds avez-vous compté ?</p>`,
-        questions: [{ prompt: "Nombre de rebonds :", required: true }],
-        button_label: "Valider",
-        data: { trial_number: t, question_type: "rebound_count" },
-        on_finish: function (data) {
-          data.participant_rebound_count = parseInt(data.response.Q0, 10) || 0;
-        }
-      });
+        data: { trial_number: t, question_type: "rebound_count" }
+      }));
     }
 
     if (t >= 3) {
