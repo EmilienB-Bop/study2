@@ -34,7 +34,7 @@ if (!isComputer()) {
         <h2>Appareil non compatible</h2>
         <p>Pour passer cette expérience, il vous faut impérativement être sur un ordinateur (clavier et souris).</p>
         <p>Merci de renouveler l'expérience depuis un ordinateur.</p>
-        <button onclick="window.location.href='https://www.univ-tlse2.fr/'" style="padding:12px 24px;font-weight:600;color:#fff;background:#2563eb;border:none;border:radius:8px;cursor:pointer;">Quitter</button>
+        <button onclick="window.location.href='https://www.univ-tlse2.fr/'" style="padding:12px 24px;font-weight:600;color:#fff;background:#2563eb;border:none;border-radius:8px;cursor:pointer;">Quitter</button>
       </div>
     </div>
   `;
@@ -49,16 +49,19 @@ if (!isComputer()) {
   // Indicateur bot global
   let botFlag = false;
 
+  // Mémorisation de la hauteur choisie (ou previewée) pour l'aperçu de pulsation
+  let lastChosenPitchIsHigh = true;
+
   // ─── PLAN FACTORIEL DES CONDITIONS DE STIMULUS INATTENDU ────────────────────
   // Stimulus inattendu : toujours un rond ('circle') noir ('black'), croisement :
   //    - vitesse : 'slow' (-80 px/s) vs 'fast' (-200 px/s)
-  //    - pulsation visuelle + auditive : 3 Hz vs 6 Hz
+  //    - pulsation visuelle + auditive : 2 Hz ('slow') vs 4 Hz ('fast')
   //    - fréquence sonore : 330 Hz vs 660 Hz
   // Plus la condition "pure" ('pure_none') sans stimulus inattendu.
   const BASE_RADIUS        = 20;
   const PULSE_AMPLITUDE    = 0.10;
   const SPEED_VALUES_PX    = { slow: -80, fast: -200 };
-  const PULSE_FREQS_HZ     = [3, 6];
+  const PULSE_FREQS_HZ     = [2, 4];
   const AUDIO_FREQS_HZ     = [330, 660];
   const US_VISUAL_START_MS = 10000;
 
@@ -73,6 +76,7 @@ if (!isComputer()) {
         usSpeedCond: null,
         usSpeedPx: 0,
         pulseHz: null,
+        pulseCond: null,
         audioHz: null
       }
     ];
@@ -81,9 +85,10 @@ if (!isComputer()) {
 
     for (const usSpeedCond of speedConds) {
       for (const pulseHz of PULSE_FREQS_HZ) {
+        const pulseCond = pulseHz === 2 ? 'slow' : 'fast';
         for (const audioHz of AUDIO_FREQS_HZ) {
           pool.push({
-            id: `us_${usSpeedCond}_pulse${pulseHz}hz_freq${audioHz}hz_circle_black`,
+            id: `us_${usSpeedCond}_pulse${pulseCond}(${pulseHz}hz)_freq${audioHz}hz_circle_black`,
             hasUnexpected: true,
             shape: 'circle',
             color: 'black',
@@ -91,6 +96,7 @@ if (!isComputer()) {
             usSpeedCond: usSpeedCond,
             usSpeedPx: SPEED_VALUES_PX[usSpeedCond],
             pulseHz: pulseHz,
+            pulseCond: pulseCond,
             audioHz: audioHz
           });
         }
@@ -110,6 +116,7 @@ if (!isComputer()) {
   const usSpeedCond        = selectedCond.usSpeedCond;
   const unexpectedSpeed    = selectedCond.usSpeedPx;
   const pulseHz            = selectedCond.pulseHz;
+  const pulseCond          = selectedCond.pulseCond;
   const usAudioHz          = selectedCond.audioHz;
 
   jsPsych.data.addProperties({
@@ -122,6 +129,7 @@ if (!isComputer()) {
     us_speed_cond: usSpeedCond,
     unexpected_speed_px: unexpectedSpeed,
     us_pulse_hz: pulseHz,
+    us_pulse_cond: pulseCond,
     us_audio_hz: usAudioHz,
     us_visual_start_ms: US_VISUAL_START_MS
   });
@@ -139,63 +147,50 @@ if (!isComputer()) {
   document.addEventListener('click', () => { getAudioCtx(); });
 
   function playPitch(isHigh) {
-  
-  for (let i = 1; i <= 4; i++) { // choix du nombre d'harmoniques, ici 4
-  
-  const ctx = getAudioCtx();
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = "sine";
-  osc.frequency.value = isHigh ? 660*i : 330*i;
-  
-  const gainValue = 0.5 / Math.pow(3,i-1); // dÃ©croissance des harmoniques
-
-  const now = ctx.currentTime;
-  const fadein = 0.002; 
-  const fadeout = 0.5; 
-  const delay = 0.01; // petit dÃ©lai au dÃ©but pour Ã©viter les clicks du dÃ©but
-  
-  gain.gain.setValueAtTime(0, now);
-  gain.gain.setValueAtTime(0, now + delay);
-  gain.gain.linearRampToValueAtTime(gainValue, now + delay + fadein);
-  gain.gain.exponentialRampToValueAtTime(0.000001, now + delay + fadein + fadeout);
-
-  osc.connect(gain).connect(ctx.destination);
-  osc.start(now);
-  osc.stop(now + delay + fadein + fadeout + 0.01); // petit dÃ©lai Ã  la fin pour Ã©viter les clicks de la fin
-  }
-}
-
-  function playUnexpectedPulseTone() {
-    if (!hasUnexpected || !usAudioHz || !pulseHz) return;
     try {
       const ctx = getAudioCtx();
       if (!ctx) return;
       const now = ctx.currentTime;
-      const totalDur = 0.65;
-      const period = 1 / pulseHz;
-      const steps = Math.max(2, Math.floor(totalDur / (period / 2)));
-      const stepDur = totalDur / steps;
+      const fadein = 0.002;
+      const fadeout = 0.5;
+      const delay = 0.01;
 
       for (let i = 1; i <= 4; i++) {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(usAudioHz * i, now);
-        const peakGain = 1 / Math.pow(2, i);
-        gain.gain.setValueAtTime(0.0001, now);
-        for (let s = 0; s < steps; s++) {
-          const tStep = now + s * stepDur;
-          const envFactor = (s % 2 === 0) ? 1.0 : 0.15;
-          gain.gain.linearRampToValueAtTime(Math.max(0.0001, peakGain * envFactor), tStep + Math.min(0.005, stepDur * 0.25));
-        }
-        gain.gain.exponentialRampToValueAtTime(0.000001, now + totalDur);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
+        osc.type = "sine";
+        osc.frequency.setValueAtTime((isHigh ? 660 : 330) * i, now);
+
+        const gainValue = 0.5 / Math.pow(3, i - 1);
+
+        gain.gain.setValueAtTime(0, now);
+        gain.gain.setValueAtTime(0, now + delay);
+        gain.gain.linearRampToValueAtTime(gainValue, now + delay + fadein);
+        gain.gain.exponentialRampToValueAtTime(0.000001, now + delay + fadein + fadeout);
+
+        osc.connect(gain).connect(ctx.destination);
         osc.start(now);
-        osc.stop(now + totalDur + 0.01);
+        osc.stop(now + delay + fadein + fadeout + 0.01);
       }
     } catch (e) { /* audio unavailable: continue silently */ }
+  }
+
+  let pulsePreviewTimers = [];
+  function clearPulsePreviewTimers() {
+    pulsePreviewTimers.forEach(id => clearTimeout(id));
+    pulsePreviewTimers = [];
+  }
+
+  function playPulsePreview(hz, isHigh) {
+    clearPulsePreviewTimers();
+    const intervalMs = Math.round(1000 / hz);
+    const repetitions = 4; // ~2 s à 2 Hz, ~1 s à 4 Hz
+    for (let k = 0; k < repetitions; k++) {
+      const tId = setTimeout(() => {
+        playPitch(isHigh);
+      }, k * intervalMs);
+      pulsePreviewTimers.push(tId);
+    }
   }
 
   function handleRebound(shape, onRebound) {
@@ -300,7 +295,7 @@ if (!isComputer()) {
         <input type="text" id="user_contact_confirmation" name="user_contact_confirmation" tabindex="-1" autocomplete="off">
       </div>
     `,
-    button_label: "Valider",
+    button_label: "Continuer",
     on_finish: function (data) {
       data.participant_sex = data.response.Q0;
       data.participant_age = data.response.Q1;
@@ -573,7 +568,7 @@ if (!isComputer()) {
     }
   });
 
-  // ─── SVG HELPERS POUR QUESTIONS IB (VITESSE / PULSE / PITCH) ──────────────
+  // ─── SVG HELPERS POUR QUESTIONS IB (PITCH / PULSE / VITESSE) ──────────────
   function getSpeedSVG(speedVal, size) {
     const s = size || 90;
     const cx = s / 2, cy = s / 2, r = s * 0.22;
@@ -607,8 +602,8 @@ if (!isComputer()) {
     const s = size || 90;
     const cx = s / 2, cy = s / 2;
     const bg = "#525252";
-    if (pulseVal === '3hz' || pulseVal === '6hz') {
-      const cycles = pulseVal === '6hz' ? 4 : 2;
+    if (pulseVal === 'slow' || pulseVal === 'fast') {
+      const cycles = pulseVal === 'fast' ? 4 : 2;
       let d = `M 12 ${cy}`;
       const usableW = s - 24;
       const segs = cycles * 4;
@@ -658,6 +653,7 @@ if (!isComputer()) {
     timeline.push({
       type: jsPsychSurveyMultiChoice,
       questions: [{ prompt: "Avez-vous remarqué quelque chose d'inhabituel lors de cet essai ?", options: ["OUI", "NON"], required: true }],
+      button_label: "Continuer",
       data: { trial_number: trialNumber, question_type: "detection_ib" },
       on_finish: function (data) { data.participant_response_ib = data.response.Q0; }
     });
@@ -667,15 +663,138 @@ if (!isComputer()) {
       stimulus: "Indiquez votre certitude quant à votre réponse OUI / NON :",
       labels: ["Pas du tout certain·e", "Totalement certain·e"],
       min: 0, max: 100, step: 1, slider_start: 50, require_movement: true,
+      button_label: "Continuer",
       data: { trial_number: trialNumber, question_type: "confidence_detection" },
       on_finish: function (data) { data.confidence_detection = data.response; }
     });
 
-    // 1. VITESSE (slow / fast / none)
+    // 1. PITCH (330hz / 660hz / none) avec bouton d'écoute sur 330 Hz et 660 Hz
+    timeline.push({
+      type: jsPsychHtmlButtonResponse,
+      stimulus: `<p>Quelle était la <strong>hauteur du son</strong> associé à cet objet ?</p><div id="pitch-options" style="display:flex;gap:16px;justify-content:center;align-items:flex-start;"></div>`,
+      choices: ["Continuer"],
+      button_html: '<button class="jspsych-btn" disabled>%choice%</button>',
+      data: { trial_number: trialNumber, question_type: "pitch" },
+      on_load: function () {
+        lastChosenPitchIsHigh = true;
+        const btn = document.querySelector(".jspsych-btn");
+        const container = document.getElementById("pitch-options");
+        const opts = [
+          { val: '330hz', lab: '330 Hz', freq: 330 },
+          { val: '660hz', lab: '660 Hz', freq: 660 },
+          { val: 'none', lab: 'Rien vu', freq: null }
+        ];
+        opts.forEach(opt => {
+          const w = document.createElement("div");
+          w.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;padding:8px;border-radius:8px;border:2px solid transparent;";
+          const audioBtnHtml = opt.freq
+            ? `<button type="button" class="jspsych-btn pitch-preview-btn" data-freq="${opt.freq}" style="padding:4px 10px;font-size:0.8em;background:#2563eb;color:#fff;border-radius:6px;">🔊 Écouter</button>`
+            : `<span style="height:26px;display:inline-block;"></span>`;
+
+          w.innerHTML = `${getPitchSVG(opt.val, 90)}<span style="font-size:0.85em;font-weight:600;">${opt.lab}</span>${audioBtnHtml}`;
+
+          const previewBtn = w.querySelector(".pitch-preview-btn");
+          if (previewBtn) {
+            previewBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              const isHigh = opt.freq === 660;
+              lastChosenPitchIsHigh = isHigh;
+              playPitch(isHigh);
+            });
+          }
+
+          w.onclick = () => {
+            Array.from(container.children).forEach(d => { d.style.borderColor = "transparent"; d.style.backgroundColor = "transparent"; });
+            w.style.borderColor = "#2ecc71"; w.style.backgroundColor = "rgba(46, 204, 113, 0.2)";
+            btn.disabled = false;
+            window._selectedPitch = opt.val;
+            if (opt.val === '330hz') lastChosenPitchIsHigh = false;
+            else if (opt.val === '660hz') lastChosenPitchIsHigh = true;
+          };
+          container.appendChild(w);
+        });
+      },
+      on_finish: function (data) {
+        data.participant_response_pitch = window._selectedPitch || null;
+        if (data.participant_response_pitch === '330hz') lastChosenPitchIsHigh = false;
+        else if (data.participant_response_pitch === '660hz') lastChosenPitchIsHigh = true;
+        window._selectedPitch = null;
+      }
+    });
+
+    timeline.push({
+      type: jsPsychHtmlSliderResponse,
+      stimulus: "Indiquez votre niveau de certitude quant au <strong>son</strong> choisi :",
+      labels: ["Faible certitude", "Totale certitude"],
+      min: 0, max: 100, step: 1, slider_start: 50, require_movement: true,
+      button_label: "Continuer",
+      data: { trial_number: trialNumber, question_type: "confidence_pitch" },
+      on_finish: function (data) { data.confidence_pitch = data.response; }
+    });
+
+    // 2. PULSE (slow = 2 Hz / fast = 4 Hz / none) avec pré-écoute à la hauteur choisie
+    timeline.push({
+      type: jsPsychHtmlButtonResponse,
+      stimulus: `<p>À quelle vitesse <strong>pulsait</strong> cet objet (en taille et en son) ?</p><div id="pulse-options" style="display:flex;gap:16px;justify-content:center;align-items:flex-start;"></div>`,
+      choices: ["Continuer"],
+      button_html: '<button class="jspsych-btn" disabled>%choice%</button>',
+      data: { trial_number: trialNumber, question_type: "pulse" },
+      on_load: function () {
+        const btn = document.querySelector(".jspsych-btn");
+        const container = document.getElementById("pulse-options");
+        const opts = [
+          { val: 'slow', lab: 'Lente', hz: 2 },
+          { val: 'fast', lab: 'Rapide', hz: 4 },
+          { val: 'none', lab: 'Rien vu', hz: null }
+        ];
+        opts.forEach(opt => {
+          const w = document.createElement("div");
+          w.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;padding:8px;border-radius:8px;border:2px solid transparent;";
+          const audioBtnHtml = opt.hz
+            ? `<button type="button" class="jspsych-btn pulse-preview-btn" data-hz="${opt.hz}" style="padding:4px 10px;font-size:0.8em;background:#2563eb;color:#fff;border-radius:6px;">🔊 Écouter</button>`
+            : `<span style="height:26px;display:inline-block;"></span>`;
+
+          w.innerHTML = `${getPulseSVG(opt.val, 90)}<span style="font-size:0.85em;font-weight:600;">${opt.lab}</span>${audioBtnHtml}`;
+
+          const previewBtn = w.querySelector(".pulse-preview-btn");
+          if (previewBtn) {
+            previewBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              playPulsePreview(opt.hz, lastChosenPitchIsHigh);
+            });
+          }
+
+          w.onclick = () => {
+            Array.from(container.children).forEach(d => { d.style.borderColor = "transparent"; d.style.backgroundColor = "transparent"; });
+            w.style.borderColor = "#2ecc71"; w.style.backgroundColor = "rgba(46, 204, 113, 0.2)";
+            btn.disabled = false;
+            window._selectedPulse = opt.val;
+          };
+          container.appendChild(w);
+        });
+      },
+      on_finish: function (data) {
+        clearPulsePreviewTimers();
+        data.participant_response_pulse = window._selectedPulse || null;
+        window._selectedPulse = null;
+      }
+    });
+
+    timeline.push({
+      type: jsPsychHtmlSliderResponse,
+      stimulus: "Indiquez votre niveau de certitude quant à la <strong>pulsation</strong> choisie :",
+      labels: ["Faible certitude", "Totale certitude"],
+      min: 0, max: 100, step: 1, slider_start: 50, require_movement: true,
+      button_label: "Continuer",
+      data: { trial_number: trialNumber, question_type: "confidence_pulse" },
+      on_finish: function (data) { data.confidence_pulse = data.response; }
+    });
+
+    // 3. VITESSE (slow / fast / none)
     timeline.push({
       type: jsPsychHtmlButtonResponse,
       stimulus: `<p>Quelle était la <strong>vitesse</strong> de cet objet ?</p><div id="speed-options" style="display:flex;gap:16px;justify-content:center;"></div>`,
-      choices: ["Valider"],
+      choices: ["Continuer"],
       button_html: '<button class="jspsych-btn" disabled>%choice%</button>',
       data: { trial_number: trialNumber, question_type: "speed" },
       on_load: function () {
@@ -710,107 +829,9 @@ if (!isComputer()) {
       stimulus: "Indiquez votre niveau de certitude quant à la <strong>vitesse</strong> choisie :",
       labels: ["Faible certitude", "Totale certitude"],
       min: 0, max: 100, step: 1, slider_start: 50, require_movement: true,
+      button_label: "Continuer",
       data: { trial_number: trialNumber, question_type: "confidence_speed" },
       on_finish: function (data) { data.confidence_speed = data.response; }
-    });
-
-    // 2. PULSE (3hz / 6hz / none)
-    timeline.push({
-      type: jsPsychHtmlButtonResponse,
-      stimulus: `<p>À quelle fréquence <strong>pulsait</strong> cet objet (en taille et en son) ?</p><div id="pulse-options" style="display:flex;gap:16px;justify-content:center;"></div>`,
-      choices: ["Valider"],
-      button_html: '<button class="jspsych-btn" disabled>%choice%</button>',
-      data: { trial_number: trialNumber, question_type: "pulse" },
-      on_load: function () {
-        const btn = document.querySelector(".jspsych-btn");
-        const container = document.getElementById("pulse-options");
-        const opts = [
-          { val: '3hz', lab: '3 Hz' },
-          { val: '6hz', lab: '6 Hz' },
-          { val: 'none', lab: 'Rien vu' }
-        ];
-        opts.forEach(opt => {
-          const w = document.createElement("div");
-          w.style.cssText = "display:flex;flex-direction:column;align-items:center;cursor:pointer;padding:8px;border-radius:8px;border:2px solid transparent;";
-          w.innerHTML = `${getPulseSVG(opt.val, 90)}<span style="font-size:0.85em;margin-top:4px;">${opt.lab}</span>`;
-          w.onclick = () => {
-            Array.from(container.children).forEach(d => { d.style.borderColor = "transparent"; d.style.backgroundColor = "transparent"; });
-            w.style.borderColor = "#2ecc71"; w.style.backgroundColor = "rgba(46, 204, 113, 0.2)";
-            btn.disabled = false;
-            window._selectedPulse = opt.val;
-          };
-          container.appendChild(w);
-        });
-      },
-      on_finish: function (data) {
-        data.participant_response_pulse = window._selectedPulse || null;
-        window._selectedPulse = null;
-      }
-    });
-
-    timeline.push({
-      type: jsPsychHtmlSliderResponse,
-      stimulus: "Indiquez votre niveau de certitude quant au <strong>pulse</strong> choisi :",
-      labels: ["Faible certitude", "Totale certitude"],
-      min: 0, max: 100, step: 1, slider_start: 50, require_movement: true,
-      data: { trial_number: trialNumber, question_type: "confidence_pulse" },
-      on_finish: function (data) { data.confidence_pulse = data.response; }
-    });
-
-    // 3. PITCH (330hz / 660hz / none) avec bouton d'écoute sur 330 Hz et 660 Hz
-    timeline.push({
-      type: jsPsychHtmlButtonResponse,
-      stimulus: `<p>Quelle était la <strong>hauteur du son</strong> associé à cet objet ?</p><div id="pitch-options" style="display:flex;gap:16px;justify-content:center;align-items:flex-start;"></div>`,
-      choices: ["Valider"],
-      button_html: '<button class="jspsych-btn" disabled>%choice%</button>',
-      data: { trial_number: trialNumber, question_type: "pitch" },
-      on_load: function () {
-        const btn = document.querySelector(".jspsych-btn");
-        const container = document.getElementById("pitch-options");
-        const opts = [
-          { val: '330hz', lab: '330 Hz', freq: 330 },
-          { val: '660hz', lab: '660 Hz', freq: 660 },
-          { val: 'none', lab: 'Rien vu', freq: null }
-        ];
-        opts.forEach(opt => {
-          const w = document.createElement("div");
-          w.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;padding:8px;border-radius:8px;border:2px solid transparent;";
-          const audioBtnHtml = opt.freq
-            ? `<button type="button" class="jspsych-btn pitch-preview-btn" data-freq="${opt.freq}" style="padding:4px 10px;font-size:0.8em;background:#2563eb;color:#fff;border-radius:6px;">🔊 Écouter</button>`
-            : `<span style="height:26px;display:inline-block;"></span>`;
-
-          w.innerHTML = `${getPitchSVG(opt.val, 90)}<span style="font-size:0.85em;font-weight:600;">${opt.lab}</span>${audioBtnHtml}`;
-
-          const previewBtn = w.querySelector(".pitch-preview-btn");
-          if (previewBtn) {
-            previewBtn.addEventListener("click", (e) => {
-              e.stopPropagation();
-              playPitch(opt.freq === 660);
-            });
-          }
-
-          w.onclick = () => {
-            Array.from(container.children).forEach(d => { d.style.borderColor = "transparent"; d.style.backgroundColor = "transparent"; });
-            w.style.borderColor = "#2ecc71"; w.style.backgroundColor = "rgba(46, 204, 113, 0.2)";
-            btn.disabled = false;
-            window._selectedPitch = opt.val;
-          };
-          container.appendChild(w);
-        });
-      },
-      on_finish: function (data) {
-        data.participant_response_pitch = window._selectedPitch || null;
-        window._selectedPitch = null;
-      }
-    });
-
-    timeline.push({
-      type: jsPsychHtmlSliderResponse,
-      stimulus: "Indiquez votre niveau de certitude quant au <strong>son</strong> choisi :",
-      labels: ["Faible certitude", "Totale certitude"],
-      min: 0, max: 100, step: 1, slider_start: 50, require_movement: true,
-      data: { trial_number: trialNumber, question_type: "confidence_pitch" },
-      on_finish: function (data) { data.confidence_pitch = data.response; }
     });
   }
 
@@ -871,14 +892,19 @@ if (!isComputer()) {
           if (shape.group === 2 && currentPitch === 'high') rebTarget++;
         }
 
+        function triggerUnexpectedPulseSound() {
+          if (!hasUnexpected || !usAudioHz) return;
+          playPitch(usAudioHz === 660);
+        }
+
         function startUnexpectedAudioLoop() {
           if (!hasUnexpected || !pulseHz || !usAudioHz || usPulseAudioTimer) return;
           usAudioActive = true;
-          playUnexpectedPulseTone();
+          triggerUnexpectedPulseSound();
           const intervalMs = Math.round(1000 / pulseHz);
           usPulseAudioTimer = setInterval(() => {
             if (!isRunning || !usAudioActive) return;
-            playUnexpectedPulseTone();
+            triggerUnexpectedPulseSound();
           }, intervalMs);
         }
 
