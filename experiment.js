@@ -139,24 +139,32 @@ if (!isComputer()) {
   document.addEventListener('click', () => { getAudioCtx(); });
 
   function playPitch(isHigh) {
-    try {
-      for (let i = 1; i <= 4; i++) { // choix du nombre d'harmoniques
-        const ctx = getAudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = isHigh ? 660 * i : 330 * i;
-        const gainValue = isHigh ? 1 / Math.pow(2, i) : 1 / Math.pow(2, i); // décroissance de 6dB des harmoniques 
-        gain.gain.setValueAtTime(0, ctx.currentTime); // on commence à 0
-        gain.gain.linearRampToValueAtTime(gainValue, ctx.currentTime + 0.002); // attaque 2 ms
-        gain.gain.exponentialRampToValueAtTime(0.000001, ctx.currentTime + 0.6); // décroissance expo de 600 ms
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.6);
-      }
-    } catch (e) { /* audio unavailable: continue silently */ }
+  
+  for (let i = 1; i <= 4; i++) { // choix du nombre d'harmoniques, ici 4
+  
+  const ctx = getAudioCtx();
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = "sine";
+  osc.frequency.value = isHigh ? 660*i : 330*i;
+  
+  const gainValue = 0.5 / Math.pow(3,i-1); // dÃ©croissance des harmoniques
+
+  const now = ctx.currentTime;
+  const fadein = 0.002; 
+  const fadeout = 0.5; 
+  const delay = 0.01; // petit dÃ©lai au dÃ©but pour Ã©viter les clicks du dÃ©but
+  
+  gain.gain.setValueAtTime(0, now);
+  gain.gain.setValueAtTime(0, now + delay);
+  gain.gain.linearRampToValueAtTime(gainValue, now + delay + fadein);
+  gain.gain.exponentialRampToValueAtTime(0.000001, now + delay + fadein + fadeout);
+
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + delay + fadein + fadeout + 0.01); // petit dÃ©lai Ã  la fin pour Ã©viter les clicks de la fin
   }
+}
 
   function playUnexpectedPulseTone() {
     if (!hasUnexpected || !usAudioHz || !pulseHz) return;
