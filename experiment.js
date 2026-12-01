@@ -52,8 +52,9 @@ if (!isComputer()) {
   // Mémorisation de la hauteur choisie (ou previewée) pour l'aperçu de pulsation
   let lastChosenPitchIsHigh = true;
 
-  // Stockage du résumé du dernier essai d'entraînement (détection + TR)
+  // Stockage des résumés d'essais (entraînement et essais expérimentaux)
   window._lastTrainingSummary = null;
+  window._lastTrialSummary = null;
 
   // Fenêtre temporelle valide pour associer une touche à un rebond cible (ms)
   const RT_MIN_MS = 120;
@@ -898,6 +899,25 @@ if (!isComputer()) {
     return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   }
 
+  function formatPerformanceFeedback(summary, headingLabel) {
+    const s = summary || {
+      hits_count: 0,
+      true_rebounds: 0,
+      detection_accuracy_pct: 100,
+      false_alarms_count: 0,
+      mean_rt_ms: null
+    };
+    const rtLabel = s.mean_rt_ms !== null ? `<strong>${s.mean_rt_ms} ms</strong>` : "aucune détection";
+    return `
+      <div style="max-width:520px;margin:auto;text-align:center;line-height:1.6;">
+        <p><strong>${headingLabel}</strong></p>
+        <p>Rebonds cibles détectés : <strong>${s.hits_count} / ${s.true_rebounds}</strong> (<strong>${s.detection_accuracy_pct}%</strong>)</p>
+        <p>Temps de réponse moyen : ${rtLabel}</p>
+        <p>Pressions hors-cible : <strong>${s.false_alarms_count}</strong></p>
+      </div>
+    `;
+  }
+
   function buildTrackingTrial(config) {
     const requireKeyResponse = config.requireKeyResponse !== false;
 
@@ -1173,6 +1193,8 @@ if (!isComputer()) {
           finalizedMetrics = finalizeTrialMetrics();
           if (config.is_training) {
             window._lastTrainingSummary = finalizedMetrics;
+          } else if (requireKeyResponse) {
+            window._lastTrialSummary = finalizedMetrics;
           }
         }, config.duration_ms - 500);
 
@@ -1183,6 +1205,8 @@ if (!isComputer()) {
           }
           if (config.is_training) {
             window._lastTrainingSummary = finalizedMetrics;
+          } else if (requireKeyResponse) {
+            window._lastTrialSummary = finalizedMetrics;
           }
           return finalizedMetrics;
         };
@@ -1220,22 +1244,10 @@ if (!isComputer()) {
     timeline.push({
       type: jsPsychHtmlButtonResponse,
       stimulus: function () {
-        const sum = window._lastTrainingSummary || {
-          hits_count: 0,
-          true_rebounds: 0,
-          detection_accuracy_pct: 100,
-          false_alarms_count: 0,
-          mean_rt_ms: null
-        };
-        const rtLabel = sum.mean_rt_ms !== null ? `<strong>${sum.mean_rt_ms} ms</strong>` : "aucune détection";
-        return `
-          <div style="max-width:520px;margin:auto;text-align:center;line-height:1.6;">
-            <p><strong>Résumé de l'essai d'entraînement ${trainIdx} :</strong></p>
-            <p>Rebonds cibles détectés : <strong>${sum.hits_count} / ${sum.true_rebounds}</strong> (<strong>${sum.detection_accuracy_pct}%</strong>)</p>
-            <p>Temps de réponse moyen : ${rtLabel}</p>
-            <p>Pressions hors-cible : <strong>${sum.false_alarms_count}</strong></p>
-          </div>
-        `;
+        return formatPerformanceFeedback(
+          window._lastTrainingSummary,
+          `Résumé de l'essai d'entraînement ${trainIdx} :`
+        );
       },
       choices: ["Continuer"],
       data: { trial_number: `train_${trainIdx}`, is_training: true, question_type: "training_feedback" }
@@ -1271,6 +1283,20 @@ if (!isComputer()) {
       duration_ms: 30000,
       requireKeyResponse: !isFreeObservationTrial
     }));
+
+    if (!isFreeObservationTrial) {
+      timeline.push({
+        type: jsPsychHtmlButtonResponse,
+        stimulus: function () {
+          return formatPerformanceFeedback(
+            window._lastTrialSummary,
+            `Résumé de l'essai ${t} :`
+          );
+        },
+        choices: ["Continuer"],
+        data: { trial_number: t, is_training: false, question_type: "trial_feedback" }
+      });
+    }
 
     if (t >= 3) {
       appendIBQuestions(t);
