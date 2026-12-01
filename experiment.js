@@ -60,6 +60,9 @@ if (!isComputer()) {
   const RT_MIN_MS = 120;
   const RT_MAX_MS = 1600;
 
+  // Durée d'affichage du léger bandeau périphérique à l'appui clavier (ms)
+  const KEY_FEEDBACK_DURATION_MS = 140;
+
   // ─── PLAN FACTORIEL DES CONDITIONS DE STIMULUS INATTENDU ────────────────────
   // Stimulus inattendu : toujours un rond ('circle') noir ('black'), croisement :
   //    - vitesse : 'slow' (-80 px/s) vs 'fast' (-200 px/s)
@@ -940,6 +943,9 @@ if (!isComputer()) {
         let usAudioActive = false;
         let usPulseAudioTimer = null;
 
+        // Retour visuel par léger bandeau périphérique lors d'un appui clavier valide
+        let keyFeedbackUntilPerfMs = 0;
+
         // Suivi temps réel des rebonds cibles (disque rapide group=2 + son aigu pitch='high')
         const targetReboundEvents = [];
         const allReboundEvents = [];
@@ -1015,7 +1021,10 @@ if (!isComputer()) {
           if (!isRunning || !requireKeyResponse) return;
           if (e.repeat) return;
 
-          const elapsedMs = Math.round(performance.now() - startTime);
+          const nowPerf = performance.now();
+          keyFeedbackUntilPerfMs = nowPerf + KEY_FEEDBACK_DURATION_MS;
+
+          const elapsedMs = Math.round(nowPerf - startTime);
           let matchedReboundIdx = null;
           let bestRt = null;
 
@@ -1111,7 +1120,7 @@ if (!isComputer()) {
           }
         }
 
-        function draw(elapsed) {
+        function draw(elapsed, nowPerf) {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.fillStyle = "black";
           shapes.forEach(s => {
@@ -1129,6 +1138,23 @@ if (!isComputer()) {
 
           ctx.fillStyle = "black"; ctx.font = "40px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
           ctx.fillText("+", canvas.width / 2, canvas.height / 2);
+
+          // Léger bandeau périphérique tout autour du canvas à chaque appui clavier
+          if (requireKeyResponse && nowPerf < keyFeedbackUntilPerfMs) {
+            const remainingRatio = Math.max(0, (keyFeedbackUntilPerfMs - nowPerf) / KEY_FEEDBACK_DURATION_MS);
+            const alpha = (0.26 * remainingRatio).toFixed(3);
+            const borderWidth = 6;
+            ctx.save();
+            ctx.strokeStyle = `rgba(248, 250, 252, ${alpha})`;
+            ctx.lineWidth = borderWidth;
+            ctx.strokeRect(
+              borderWidth / 2,
+              borderWidth / 2,
+              canvas.width - borderWidth,
+              canvas.height - borderWidth
+            );
+            ctx.restore();
+          }
         }
 
         function loop(now) {
@@ -1137,12 +1163,13 @@ if (!isComputer()) {
           lastFrame = now;
           const elapsed = now - startTime;
           update(dt, elapsed);
-          draw(elapsed);
+          draw(elapsed, now);
           requestAnimationFrame(loop);
         }
 
         function finalizeTrialMetrics() {
           window.removeEventListener("keydown", handleKeyDown);
+          keyFeedbackUntilPerfMs = 0;
           stopUnexpectedAudioLoop();
 
           const totalTargets = targetReboundEvents.length;
