@@ -52,8 +52,12 @@ if (!isComputer()) {
   // Mémorisation de la hauteur choisie (ou previewée) pour l'aperçu de pulsation
   let lastChosenPitchIsHigh = true;
 
-  // Stockage du vrai nombre de rebonds du dernier essai d'entraînement
-  window._lastTrainingTrueRebounds = null;
+  // Stockage du résumé du dernier essai d'entraînement (détection + TR)
+  window._lastTrainingSummary = null;
+
+  // Fenêtre temporelle valide pour associer une touche à un rebond cible (ms)
+  const RT_MIN_MS = 120;
+  const RT_MAX_MS = 1600;
 
   // ─── PLAN FACTORIEL DES CONDITIONS DE STIMULUS INATTENDU ────────────────────
   // Stimulus inattendu : toujours un rond ('circle') noir ('black'), croisement :
@@ -134,7 +138,8 @@ if (!isComputer()) {
     us_pulse_hz: pulseHz,
     us_pulse_cond: pulseCond,
     us_audio_hz: usAudioHz,
-    us_visual_start_ms: US_VISUAL_START_MS
+    us_visual_start_ms: US_VISUAL_START_MS,
+    response_mode: "per_rebound_key_rt"
   });
 
   // ─── MOTEUR AUDIO ───────────────────────────────────────────────────────────
@@ -196,85 +201,11 @@ if (!isComputer()) {
     }
   }
 
-  function handleRebound(shape, onRebound) {
+  function handleRebound(shape, onRebound, wall) {
     const currentPitch = shape.pitch;
     playPitch(currentPitch === 'high');
-    if (onRebound) onRebound(shape, currentPitch);
+    if (onRebound) onRebound(shape, currentPitch, wall);
     shape.pitch = Math.random() < 0.5 ? 'high' : 'low';
-  }
-
-  // ─── HELPER SAISIE NUMÉRIQUE STRICTE DU COMPTAGE ────────────────────────────
-  function buildReboundCountTrial(config) {
-    return {
-      type: jsPsychHtmlButtonResponse,
-      stimulus: `
-        <div style="max-width:460px;margin:auto;text-align:center;">
-          ${config.preamble}
-          <label for="rebound-count-input" style="display:block;margin:14px 0 8px;font-weight:600;">
-            Nombre de rebonds :
-          </label>
-          <input
-            id="rebound-count-input"
-            type="number"
-            inputmode="numeric"
-            min="0"
-            max="60"
-            step="1"
-            required
-            placeholder="0"
-            style="width:120px;padding:10px;font-size:1.2rem;text-align:center;border:2px solid #94a3b8;border-radius:8px;"
-          />
-          <p id="rebound-error-msg" style="color:#b91c1c;font-size:0.9rem;min-height:1.3em;margin-top:8px;"></p>
-        </div>
-      `,
-      choices: ["Valider"],
-      button_html: '<button id="rebound-submit-btn" class="jspsych-btn" disabled>%choice%</button>',
-      data: config.data || {},
-      on_load: function () {
-        const input = document.getElementById("rebound-count-input");
-        const btn = document.getElementById("rebound-submit-btn");
-        const err = document.getElementById("rebound-error-msg");
-
-        function validate() {
-          const raw = input.value.trim();
-          const isValidInt = /^\d+$/.test(raw);
-          const num = isValidInt ? parseInt(raw, 10) : NaN;
-
-          if (raw === "") {
-            btn.disabled = true;
-            err.textContent = "";
-          } else if (!isValidInt || num < 0 || num > 60) {
-            btn.disabled = true;
-            err.textContent = "Veuillez saisir un nombre entier entre 0 et 60.";
-          } else {
-            btn.disabled = false;
-            err.textContent = "";
-            window._validatedReboundCount = num;
-          }
-        }
-
-        input.addEventListener("keydown", (e) => {
-          if (["e", "E", "+", "-", ".", ","].includes(e.key)) {
-            e.preventDefault();
-          }
-          if (e.key === "Enter" && !btn.disabled) {
-            e.preventDefault();
-            btn.click();
-          }
-        });
-
-        input.addEventListener("input", validate);
-        input.focus();
-      },
-      on_finish: function (data) {
-        const val = typeof window._validatedReboundCount === "number" ? window._validatedReboundCount : null;
-        window._validatedReboundCount = null;
-        data.participant_rebound_count = val;
-        if (config.onFinishExtra) {
-          config.onFinishExtra(data, val);
-        }
-      }
-    };
   }
 
   // ─── 0. NOTICE DE CONSENTEMENT COMPLÈTE ────────────────────────────────────
@@ -297,7 +228,7 @@ if (!isComputer()) {
         <p><strong>But du projet de recherche :</strong> Ce projet vise à étudier quels sont les paramètres du stimulus qui permettent d’améliorer sa perception.</p>
 
         <p><strong>Ce que l’on attend de vous (méthodologie) :</strong><br>
-        Si vous acceptez de participer à cette étude, vous êtes invité·e à répondre à quelques questions puis à compter le nombre de rebonds de formes qu’on vous aura préalablement décrites contre les bords de l’écran. Vous aurez 5 essais de 30 secondes pendant lesquels des formes se déplaceront sur l’écran en rebondissant contre les bords. On vous demandera de compter les rebonds d’un groupe précis de ces objets. L’expérience dure en tout 15 minutes (en incluant la lecture du présent consentement et le débriefing).</p>
+        Si vous acceptez de participer à cette étude, vous êtes invité·e à répondre à quelques questions puis à signaler en temps réel par appui sur une touche chaque rebond d'un groupe précis de formes contre les bords de l’écran. Vous aurez 5 essais de 30 secondes pendant lesquels des formes se déplaceront sur l’écran en rebondissant contre les bords. L’expérience dure en tout 15 minutes (en incluant la lecture du présent consentement et le débriefing).</p>
 
         <p><strong>Vos droits de vous retirer de la recherche en tout temps :</strong><br>
 1. Votre contribution à cette recherche est volontaire ;<br>
@@ -528,9 +459,8 @@ if (!isComputer()) {
       <p><strong>Consignes de la tâche</strong></p>
       <p>4 disques vont se déplacer sur l'écran et rebondir contre les parois : 2 sont rapides et 2 sont lents.</p>
       <p>Chaque fois qu'un disque heurte un bord, il émet un <strong>son</strong>, soit <strong>grave</strong>, soit <strong>aigu</strong> aléatoirement.</p>
-      <p><strong>Votre tâche : compter attentivement les rebonds des disques RAPIDES qui émettent un son AIGU,<br>
-      et indiquer le total à la fin de chaque essai.</strong></p>
-      <p>Les disques lents et les sons graves ne sont là que pour vous distraire !</p>
+      <p><strong>Votre tâche : appuyer sur une touche (n'importe laquelle) dès que vous détectez le rebond d'un disque RAPIDE qui émet un son AIGU.</strong></p>
+      <p>Les disques lents et les sons graves ne sont là que pour vous distraire : n'appuyez pas pour eux !</p>
       <p>Voici un aperçu : les 2 rapides clignotent <span style="color:red;">en rouge</span> et les 2 lents <span style="color:lightgreen;">en vert</span>.<br>
       Un <span style="color:#FFD700;font-weight:bold;">halo doré</span> apparaît autour des disques rapides uniquement lorsqu'ils émettent un son aigu.</p>
       <canvas id="welcomeCanvas" style="width:400px;height:300px;border:1px solid #222;display:block;margin:10px auto;"></canvas>
@@ -591,18 +521,18 @@ if (!isComputer()) {
           s.x += s.dx * dt; s.y += s.dy * dt;
           if (s.x - s.radius / 2 <= 0) {
             s.x = s.radius / 2;
-            if (s.lastRebound !== "left") { s.dx *= -1; const p = s.pitch; if (soundEnabled) handleRebound(s, null); triggerFlash(s, p); s.lastRebound = "left"; }
+            if (s.lastRebound !== "left") { s.dx *= -1; const p = s.pitch; if (soundEnabled) handleRebound(s, null, "left"); triggerFlash(s, p); s.lastRebound = "left"; }
           } else if (s.x + s.radius / 2 >= canvas.width) {
             s.x = canvas.width - s.radius / 2;
-            if (s.lastRebound !== "right") { s.dx *= -1; const p = s.pitch; if (soundEnabled) handleRebound(s, null); triggerFlash(s, p); s.lastRebound = "right"; }
+            if (s.lastRebound !== "right") { s.dx *= -1; const p = s.pitch; if (soundEnabled) handleRebound(s, null, "right"); triggerFlash(s, p); s.lastRebound = "right"; }
           } else { if (s.lastRebound === "left" || s.lastRebound === "right") s.lastRebound = null; }
 
           if (s.y - s.radius / 2 <= 0) {
             s.y = s.radius / 2;
-            if (s.lastRebound !== "top") { s.dy *= -1; const p = s.pitch; if (soundEnabled) handleRebound(s, null); triggerFlash(s, p); s.lastRebound = "top"; }
+            if (s.lastRebound !== "top") { s.dy *= -1; const p = s.pitch; if (soundEnabled) handleRebound(s, null, "top"); triggerFlash(s, p); s.lastRebound = "top"; }
           } else if (s.y + s.radius / 2 >= canvas.height) {
             s.y = canvas.height - s.radius / 2;
-            if (s.lastRebound !== "bottom") { s.dy *= -1; const p = s.pitch; if (soundEnabled) handleRebound(s, null); triggerFlash(s, p); s.lastRebound = "bottom"; }
+            if (s.lastRebound !== "bottom") { s.dy *= -1; const p = s.pitch; if (soundEnabled) handleRebound(s, null, "bottom"); triggerFlash(s, p); s.lastRebound = "bottom"; }
           } else { if (s.lastRebound === "top" || s.lastRebound === "bottom") s.lastRebound = null; }
         });
       }
@@ -960,22 +890,41 @@ if (!isComputer()) {
     });
   }
 
-  // ─── 5. MOTEUR D'ANIMATION UNIFIÉ ───────────────────────────────────────────
+  // ─── 5. MOTEUR D'ANIMATION UNIFIÉ + DÉTECTION PAR TOUCHE & TR EN TEMPS RÉEL ──
+  function computeMedian(arr) {
+    if (!arr || arr.length === 0) return null;
+    const sorted = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+
   function buildTrackingTrial(config) {
+    const requireKeyResponse = config.requireKeyResponse !== false;
+
     return {
       type: jsPsychHtmlKeyboardResponse,
       stimulus: `<canvas id="animationCanvas" width="800" height="600" style="width:800px;height:600px;border:1px solid #222;display:block;margin:auto;background-color:#525252;"></canvas>`,
       choices: "NO_KEYS",
       trial_duration: config.duration_ms,
-      data: { trial_number: config.trial_number, is_training: config.is_training || false },
+      data: {
+        trial_number: config.trial_number,
+        is_training: config.is_training || false,
+        require_key_response: requireKeyResponse
+      },
       on_load: function () {
         const canvas = document.getElementById("animationCanvas");
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
         const baseR = BASE_RADIUS;
-        let rebTarget = 0, isRunning = false;
+        let isRunning = false;
         let usAudioActive = false;
         let usPulseAudioTimer = null;
+
+        // Suivi temps réel des rebonds cibles (disque rapide group=2 + son aigu pitch='high')
+        const targetReboundEvents = [];
+        const allReboundEvents = [];
+        const keyPressEvents = [];
+        let usFirstVisibleElapsedMs = null;
 
         const shapes = [];
         for (let j = 0; j < 4; j++) {
@@ -983,6 +932,7 @@ if (!isComputer()) {
           const speed = fast ? 200 : 80;
           const angle = Math.random() * 2 * Math.PI;
           shapes.push({
+            id: `disk_${j}`,
             x: canvas.width / 2 + (Math.random() - 0.5) * baseR * 2,
             y: canvas.height / 2 + (Math.random() - 0.5) * baseR * 2,
             dx: Math.cos(angle) * speed,
@@ -1013,9 +963,69 @@ if (!isComputer()) {
           return (unexpected.x + r > 0) && (unexpected.x - r < canvas.width);
         }
 
-        function onRebound(shape, currentPitch) {
-          if (shape.group === 2 && currentPitch === 'high') rebTarget++;
+        function onRebound(shape, currentPitch, wall) {
+          if (!isRunning) return;
+          const elapsedMs = Math.round(performance.now() - startTime);
+          const isTarget = (shape.group === 2 && currentPitch === 'high');
+
+          allReboundEvents.push({
+            elapsed_ms: elapsedMs,
+            disk_id: shape.id,
+            group: shape.group,
+            speed_cond: shape.group === 2 ? 'fast' : 'slow',
+            pitch: currentPitch,
+            wall: wall,
+            is_target: isTarget
+          });
+
+          if (isTarget) {
+            targetReboundEvents.push({
+              rebound_index: targetReboundEvents.length,
+              elapsed_ms: elapsedMs,
+              disk_id: shape.id,
+              wall: wall,
+              hit: false,
+              rt_ms: null,
+              key_press_index: null
+            });
+          }
         }
+
+        function handleKeyDown(e) {
+          if (!isRunning || !requireKeyResponse) return;
+          if (e.repeat) return;
+
+          const elapsedMs = Math.round(performance.now() - startTime);
+          let matchedReboundIdx = null;
+          let bestRt = null;
+
+          // Recherche du rebond cible non encore apparié le plus récent dans [RT_MIN_MS, RT_MAX_MS]
+          for (let i = targetReboundEvents.length - 1; i >= 0; i--) {
+            const ev = targetReboundEvents[i];
+            if (ev.hit) continue;
+            const dt = elapsedMs - ev.elapsed_ms;
+            if (dt >= RT_MIN_MS && dt <= RT_MAX_MS) {
+              ev.hit = true;
+              ev.rt_ms = dt;
+              ev.key_press_index = keyPressEvents.length;
+              matchedReboundIdx = ev.rebound_index;
+              bestRt = dt;
+              break;
+            }
+          }
+
+          keyPressEvents.push({
+            press_index: keyPressEvents.length,
+            elapsed_ms: elapsedMs,
+            key: e.key,
+            code: e.code,
+            matched_target_rebound_index: matchedReboundIdx,
+            rt_ms: bestRt,
+            is_hit: matchedReboundIdx !== null
+          });
+        }
+
+        window.addEventListener("keydown", handleKeyDown);
 
         function triggerUnexpectedPulseSound() {
           if (!hasUnexpected || !usAudioHz) return;
@@ -1049,18 +1059,18 @@ if (!isComputer()) {
             s.x += s.dx * dt; s.y += s.dy * dt;
             if (s.x - s.radius / 2 <= 0) {
               s.x = s.radius / 2;
-              if (s.lastRebound !== "left") { s.dx *= -1; handleRebound(s, onRebound); s.lastRebound = "left"; }
+              if (s.lastRebound !== "left") { s.dx *= -1; handleRebound(s, onRebound, "left"); s.lastRebound = "left"; }
             } else if (s.x + s.radius / 2 >= canvas.width) {
               s.x = canvas.width - s.radius / 2;
-              if (s.lastRebound !== "right") { s.dx *= -1; handleRebound(s, onRebound); s.lastRebound = "right"; }
+              if (s.lastRebound !== "right") { s.dx *= -1; handleRebound(s, onRebound, "right"); s.lastRebound = "right"; }
             } else { if (s.lastRebound === "left" || s.lastRebound === "right") s.lastRebound = null; }
 
             if (s.y - s.radius / 2 <= 0) {
               s.y = s.radius / 2;
-              if (s.lastRebound !== "top") { s.dy *= -1; handleRebound(s, onRebound); s.lastRebound = "top"; }
+              if (s.lastRebound !== "top") { s.dy *= -1; handleRebound(s, onRebound, "top"); s.lastRebound = "top"; }
             } else if (s.y + s.radius / 2 >= canvas.height) {
               s.y = canvas.height - s.radius / 2;
-              if (s.lastRebound !== "bottom") { s.dy *= -1; handleRebound(s, onRebound); s.lastRebound = "bottom"; }
+              if (s.lastRebound !== "bottom") { s.dy *= -1; handleRebound(s, onRebound, "bottom"); s.lastRebound = "bottom"; }
             } else { if (s.lastRebound === "top" || s.lastRebound === "bottom") s.lastRebound = null; }
           });
 
@@ -1070,6 +1080,10 @@ if (!isComputer()) {
 
           const currentR = getUnexpectedRadius(elapsed);
           const usVisible = isUnexpectedVisuallyOnScreen(elapsed, currentR);
+          if (usVisible && usFirstVisibleElapsedMs === null) {
+            usFirstVisibleElapsedMs = Math.round(elapsed);
+          }
+
           if (usVisible && !usAudioActive) {
             startUnexpectedAudioLoop();
           } else if (!usVisible && usAudioActive) {
@@ -1107,6 +1121,48 @@ if (!isComputer()) {
           requestAnimationFrame(loop);
         }
 
+        function finalizeTrialMetrics() {
+          window.removeEventListener("keydown", handleKeyDown);
+          stopUnexpectedAudioLoop();
+
+          const totalTargets = targetReboundEvents.length;
+          const hits = targetReboundEvents.filter(e => e.hit).length;
+          const misses = totalTargets - hits;
+          const falseAlarms = keyPressEvents.filter(k => !k.is_hit).length;
+          const rts = targetReboundEvents.filter(e => e.hit && typeof e.rt_ms === "number").map(e => e.rt_ms);
+          const meanRt = rts.length > 0 ? Math.round(rts.reduce((a, b) => a + b, 0) / rts.length) : null;
+          const medianRt = rts.length > 0 ? Math.round(computeMedian(rts)) : null;
+          const detectionPct = totalTargets > 0 ? Math.round((hits / totalTargets) * 100) : 100;
+
+          // Première pression clavier survenant après l'apparition visuelle du stimulus inattendu
+          let firstKeyAfterUsMs = null;
+          if (usFirstVisibleElapsedMs !== null) {
+            const afterPress = keyPressEvents.find(k => k.elapsed_ms >= usFirstVisibleElapsedMs);
+            if (afterPress) {
+              firstKeyAfterUsMs = afterPress.elapsed_ms - usFirstVisibleElapsedMs;
+            }
+          }
+
+          return {
+            true_rebounds: totalTargets,
+            hits_count: hits,
+            misses_count: misses,
+            false_alarms_count: falseAlarms,
+            total_key_presses: keyPressEvents.length,
+            detection_accuracy_pct: detectionPct,
+            mean_rt_ms: meanRt,
+            median_rt_ms: medianRt,
+            rts_ms: rts,
+            us_first_visible_elapsed_ms: usFirstVisibleElapsedMs,
+            first_key_after_us_ms: firstKeyAfterUsMs,
+            target_rebound_events: targetReboundEvents,
+            all_rebound_events: allReboundEvents,
+            key_press_events: keyPressEvents
+          };
+        }
+
+        let finalizedMetrics = null;
+
         setTimeout(() => {
           isRunning = true; startTime = performance.now(); lastFrame = startTime;
           requestAnimationFrame(loop);
@@ -1114,61 +1170,75 @@ if (!isComputer()) {
 
         setTimeout(() => {
           isRunning = false;
-          stopUnexpectedAudioLoop();
+          finalizedMetrics = finalizeTrialMetrics();
           if (config.is_training) {
-            window._lastTrainingTrueRebounds = rebTarget;
+            window._lastTrainingSummary = finalizedMetrics;
           }
         }, config.duration_ms - 500);
 
-        window._currentTrialRebounds = () => rebTarget;
+        window._finalizeCurrentTrackingTrial = () => {
+          isRunning = false;
+          if (!finalizedMetrics) {
+            finalizedMetrics = finalizeTrialMetrics();
+          }
+          if (config.is_training) {
+            window._lastTrainingSummary = finalizedMetrics;
+          }
+          return finalizedMetrics;
+        };
       },
       on_finish: function (data) {
-        if (window._currentTrialRebounds) {
-          const finalRebounds = window._currentTrialRebounds();
-          data.true_rebounds = finalRebounds;
-          if (config.is_training) {
-            window._lastTrainingTrueRebounds = finalRebounds;
-          }
-          window._currentTrialRebounds = null;
+        if (window._finalizeCurrentTrackingTrial) {
+          const metrics = window._finalizeCurrentTrackingTrial();
+          Object.assign(data, metrics);
+          window._finalizeCurrentTrackingTrial = null;
         }
       }
     };
   }
 
-  // ─── 6. ENTRAÎNEMENT AVEC INTRO ET FEEDBACK ─────────────────────────────────
+  // ─── 6. ENTRAÎNEMENT AVEC INTRO ET FEEDBACK TR / DÉTECTION ──────────────────
   timeline.push({
     type: jsPsychHtmlButtonResponse,
     stimulus: `
       <p>Avant les essais réels, vous allez effectuer <strong>2 essais d'entraînement</strong> (20 secondes chacun).</p>
       <p>Les couleurs et le halo ne seront plus là pour vous aider.</p>
-      <p>Comptez les rebonds des disques <strong>rapides</strong> qui émettent un son <strong>aigu</strong>.</p>
+      <p>Appuyez sur une touche (n'importe laquelle) <strong>dès que vous détectez le rebond d'un disque rapide avec un son aigu</strong>.</p>
     `,
     choices: ["Démarrer l'entraînement"]
   });
 
   for (let trainIdx = 1; trainIdx <= 2; trainIdx++) {
-    timeline.push(buildTrackingTrial({ trial_number: `train_${trainIdx}`, is_training: true, allowUS: false, duration_ms: 20000 }));
-
-    timeline.push(buildReboundCountTrial({
-      preamble: `<p>Combien de rebonds de disques <strong>rapides</strong> avec un son <strong>aigu</strong> avez-vous compté ?</p>`,
-      data: { trial_number: `train_${trainIdx}`, is_training: true, question_type: "rebound_count_training" },
-      onFinishExtra: function (data, rep) {
-        const trueCount = typeof window._lastTrainingTrueRebounds === "number"
-          ? window._lastTrainingTrueRebounds
-          : 0;
-        const precision = trueCount > 0
-          ? Math.max(0, 100 - (Math.abs(trueCount - rep) / trueCount) * 100)
-          : (rep === 0 ? 100 : 0);
-        data.true_rebounds = trueCount;
-        data.precision = Math.round(precision);
-        data.feedback_text = `Votre précision : <strong>${data.precision}%</strong> (Vous : ${rep}, Réel : ${trueCount}).`;
-      }
+    timeline.push(buildTrackingTrial({
+      trial_number: `train_${trainIdx}`,
+      is_training: true,
+      allowUS: false,
+      duration_ms: 20000,
+      requireKeyResponse: true
     }));
 
     timeline.push({
       type: jsPsychHtmlButtonResponse,
-      stimulus: function () { return `<p>${jsPsych.data.get().last(1).values()[0].feedback_text}</p>`; },
-      choices: ["Continuer"]
+      stimulus: function () {
+        const sum = window._lastTrainingSummary || {
+          hits_count: 0,
+          true_rebounds: 0,
+          detection_accuracy_pct: 100,
+          false_alarms_count: 0,
+          mean_rt_ms: null
+        };
+        const rtLabel = sum.mean_rt_ms !== null ? `<strong>${sum.mean_rt_ms} ms</strong>` : "aucune détection";
+        return `
+          <div style="max-width:520px;margin:auto;text-align:center;line-height:1.6;">
+            <p><strong>Résumé de l'essai d'entraînement ${trainIdx} :</strong></p>
+            <p>Rebonds cibles détectés : <strong>${sum.hits_count} / ${sum.true_rebounds}</strong> (<strong>${sum.detection_accuracy_pct}%</strong>)</p>
+            <p>Temps de réponse moyen : ${rtLabel}</p>
+            <p>Pressions hors-cible : <strong>${sum.false_alarms_count}</strong></p>
+          </div>
+        `;
+      },
+      choices: ["Continuer"],
+      data: { trial_number: `train_${trainIdx}`, is_training: true, question_type: "training_feedback" }
     });
   }
 
@@ -1177,29 +1247,30 @@ if (!isComputer()) {
     type: jsPsychHtmlButtonResponse,
     stimulus: `
       <p>L'entraînement est terminé. Les essais suivants dureront <strong>30 secondes</strong>.</p>
-      <p>Comme lors de l'entraînement, comptez les rebonds des disques <strong>rapides</strong> produisant un son <strong>aigu</strong>.</p>
-      <p>Répondez avec précision et le plus rapidement possible à la fin de chaque essai.</p>
+      <p>Appuyez sur une touche dès que vous détectez le rebond d'un disque <strong>rapide</strong> produisant un son <strong>aigu</strong>.</p>
+      <p>Répondez avec précision et le plus rapidement possible à chaque rebond cible.</p>
     `,
     choices: ["Prêt !"]
   });
 
   // ─── 8. LES 5 ESSAIS EXPÉRIMENTAUX ──────────────────────────────────────────
   for (let t = 1; t <= 5; t++) {
+    const isFreeObservationTrial = (t === 5);
+
     timeline.push({
       type: jsPsychHtmlButtonResponse,
-      stimulus: `<p>${t < 5 ? "<strong>Prêt pour l'essai suivant ?</strong>" : "Consigne modifiée : Observez simplement l'écran, <strong>plus besoin de compter les rebonds.</strong>"}</p>`,
+      stimulus: `<p>${!isFreeObservationTrial ? "<strong>Prêt pour l'essai suivant ?</strong>" : "Consigne modifiée : Observez simplement l'écran, <strong>plus besoin d'appuyer sur une touche.</strong>"}</p>`,
       choices: ["Continuer"]
     });
 
     const hasUSTrial = (t >= 3);
-    timeline.push(buildTrackingTrial({ trial_number: t, is_training: false, allowUS: hasUSTrial, duration_ms: 30000 }));
-
-    if (t < 5) {
-      timeline.push(buildReboundCountTrial({
-        preamble: `<p>Combien de rebonds avez-vous compté ?</p>`,
-        data: { trial_number: t, question_type: "rebound_count" }
-      }));
-    }
+    timeline.push(buildTrackingTrial({
+      trial_number: t,
+      is_training: false,
+      allowUS: hasUSTrial,
+      duration_ms: 30000,
+      requireKeyResponse: !isFreeObservationTrial
+    }));
 
     if (t >= 3) {
       appendIBQuestions(t);
@@ -1232,6 +1303,7 @@ if (!isComputer()) {
         subject_id: subject_id,
         is_bot_flag: botFlag,
         condition_id: selectedCond.id,
+        response_mode: "per_rebound_key_rt",
         trials: jsPsych.data.get().values(),
         interactions: jsPsych.data.getInteractionData().values()
       };
