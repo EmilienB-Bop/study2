@@ -60,9 +60,6 @@ if (!isComputer()) {
   const RT_MIN_MS = 120;
   const RT_MAX_MS = 1600;
 
-  // Durée d'affichage du léger bandeau périphérique à l'appui clavier (ms)
-  const KEY_FEEDBACK_DURATION_MS = 140;
-
   // ─── PLAN FACTORIEL DES CONDITIONS DE STIMULUS INATTENDU ────────────────────
   // Stimulus inattendu : toujours un rond ('circle') noir ('black'), croisement :
   //    - vitesse : 'slow' (-80 px/s) vs 'fast' (-200 px/s)
@@ -70,7 +67,7 @@ if (!isComputer()) {
   //    - fréquence sonore : 330 Hz vs 660 Hz
   // Plus la condition "pure" ('pure_none') sans stimulus inattendu.
   const BASE_RADIUS        = 20;
-  const PULSE_AMPLITUDE    = 0.10;
+  const PULSE_AMPLITUDE    = 0.25;
   const SPEED_VALUES_PX    = { slow: -80, fast: -200 };
   const PULSE_FREQS_HZ     = [2, 4];
   const AUDIO_FREQS_HZ     = [330, 660];
@@ -141,6 +138,7 @@ if (!isComputer()) {
     unexpected_speed_px: unexpectedSpeed,
     us_pulse_hz: pulseHz,
     us_pulse_cond: pulseCond,
+    us_pulse_amplitude: PULSE_AMPLITUDE,
     us_audio_hz: usAudioHz,
     us_visual_start_ms: US_VISUAL_START_MS,
     response_mode: "per_rebound_key_rt"
@@ -157,6 +155,7 @@ if (!isComputer()) {
     return audioCtx;
   }
   document.addEventListener('click', () => { getAudioCtx(); });
+  document.addEventListener('keydown', () => { getAudioCtx(); });
 
   function playPitch(isHigh) {
     try {
@@ -655,7 +654,7 @@ if (!isComputer()) {
       const usableW = s - 24;
       const segs = cycles * 4;
       const stepX = usableW / segs;
-      const amp = s * 0.20;
+      const amp = s * 0.24;
       for (let i = 1; i <= segs; i++) {
         const x = 12 + i * stepX;
         const y = (i % 2 === 1) ? (cy - amp) : (cy + amp);
@@ -679,8 +678,8 @@ if (!isComputer()) {
       return `
         <svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}">
           <rect width="${s}" height="${s}" fill="${bg}" rx="6"/>
-          <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="#f8fafc" font-size="16" font-weight="bold">330 Hz</text>
-          <text x="${cx}" y="${cy + 16}" text-anchor="middle" fill="#cbd5e1" font-size="12">Grave</text>
+          <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="#cbd5e1" font-size="22">🔽</text>
+          <text x="${cx}" y="${cy + 20}" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">Grave</text>
         </svg>
       `;
     }
@@ -688,8 +687,8 @@ if (!isComputer()) {
       return `
         <svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}">
           <rect width="${s}" height="${s}" fill="${bg}" rx="6"/>
-          <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="#f8fafc" font-size="16" font-weight="bold">660 Hz</text>
-          <text x="${cx}" y="${cy + 16}" text-anchor="middle" fill="#cbd5e1" font-size="12">Aigu</text>
+          <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="#cbd5e1" font-size="22">🔼</text>
+          <text x="${cx}" y="${cy + 20}" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">Aigu</text>
         </svg>
       `;
     }
@@ -715,7 +714,7 @@ if (!isComputer()) {
       on_finish: function (data) { data.confidence_detection = data.response; }
     });
 
-    // 1. PITCH (330hz / 660hz / none) avec bouton d'écoute sur 330 Hz et 660 Hz
+    // 1. PITCH (Grave / Aigu / Rien vu) sans mention en Hz
     timeline.push({
       type: jsPsychHtmlButtonResponse,
       stimulus: `<p>Quelle était la <strong>hauteur du son</strong> associé à cet objet ?</p><div id="pitch-options" style="display:flex;gap:16px;justify-content:center;align-items:flex-start;"></div>`,
@@ -727,8 +726,8 @@ if (!isComputer()) {
         const btn = document.querySelector(".jspsych-btn");
         const container = document.getElementById("pitch-options");
         const opts = [
-          { val: '330hz', lab: '330 Hz', freq: 330 },
-          { val: '660hz', lab: '660 Hz', freq: 660 },
+          { val: '330hz', lab: 'Grave', freq: 330 },
+          { val: '660hz', lab: 'Aigu', freq: 660 },
           { val: 'none', lab: 'Rien vu', freq: null }
         ];
         opts.forEach(opt => {
@@ -908,14 +907,14 @@ if (!isComputer()) {
       true_rebounds: 0,
       detection_accuracy_pct: 100,
       false_alarms_count: 0,
-      mean_rt_ms: null
+      median_rt_ms: null
     };
-    const rtLabel = s.mean_rt_ms !== null ? `<strong>${s.mean_rt_ms} ms</strong>` : "aucune détection";
+    const rtLabel = s.median_rt_ms !== null ? `<strong>${s.median_rt_ms} ms</strong>` : "aucune détection";
     return `
       <div style="max-width:520px;margin:auto;text-align:center;line-height:1.6;">
         <p><strong>${headingLabel}</strong></p>
         <p>Rebonds cibles détectés : <strong>${s.hits_count} / ${s.true_rebounds}</strong> (<strong>${s.detection_accuracy_pct}%</strong>)</p>
-        <p>Temps de réponse moyen : ${rtLabel}</p>
+        <p>Temps de réponse médian : ${rtLabel}</p>
         <p>Pressions hors-cible : <strong>${s.false_alarms_count}</strong></p>
       </div>
     `;
@@ -942,9 +941,6 @@ if (!isComputer()) {
         let isRunning = false;
         let usAudioActive = false;
         let usPulseAudioTimer = null;
-
-        // Retour visuel par léger bandeau périphérique lors d'un appui clavier valide
-        let keyFeedbackUntilPerfMs = 0;
 
         // Suivi temps réel des rebonds cibles (disque rapide group=2 + son aigu pitch='high')
         const targetReboundEvents = [];
@@ -1022,8 +1018,6 @@ if (!isComputer()) {
           if (e.repeat) return;
 
           const nowPerf = performance.now();
-          keyFeedbackUntilPerfMs = nowPerf + KEY_FEEDBACK_DURATION_MS;
-
           const elapsedMs = Math.round(nowPerf - startTime);
           let matchedReboundIdx = null;
           let bestRt = null;
@@ -1120,7 +1114,7 @@ if (!isComputer()) {
           }
         }
 
-        function draw(elapsed, nowPerf) {
+        function draw(elapsed) {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.fillStyle = "black";
           shapes.forEach(s => {
@@ -1138,23 +1132,6 @@ if (!isComputer()) {
 
           ctx.fillStyle = "black"; ctx.font = "40px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
           ctx.fillText("+", canvas.width / 2, canvas.height / 2);
-
-          // Léger bandeau périphérique tout autour du canvas à chaque appui clavier
-          if (requireKeyResponse && nowPerf < keyFeedbackUntilPerfMs) {
-            const remainingRatio = Math.max(0, (keyFeedbackUntilPerfMs - nowPerf) / KEY_FEEDBACK_DURATION_MS);
-            const alpha = (0.26 * remainingRatio).toFixed(3);
-            const borderWidth = 6;
-            ctx.save();
-            ctx.strokeStyle = `rgba(248, 250, 252, ${alpha})`;
-            ctx.lineWidth = borderWidth;
-            ctx.strokeRect(
-              borderWidth / 2,
-              borderWidth / 2,
-              canvas.width - borderWidth,
-              canvas.height - borderWidth
-            );
-            ctx.restore();
-          }
         }
 
         function loop(now) {
@@ -1163,13 +1140,12 @@ if (!isComputer()) {
           lastFrame = now;
           const elapsed = now - startTime;
           update(dt, elapsed);
-          draw(elapsed, now);
+          draw(elapsed);
           requestAnimationFrame(loop);
         }
 
         function finalizeTrialMetrics() {
           window.removeEventListener("keydown", handleKeyDown);
-          keyFeedbackUntilPerfMs = 0;
           stopUnexpectedAudioLoop();
 
           const totalTargets = targetReboundEvents.length;
@@ -1181,7 +1157,6 @@ if (!isComputer()) {
           const medianRt = rts.length > 0 ? Math.round(computeMedian(rts)) : null;
           const detectionPct = totalTargets > 0 ? Math.round((hits / totalTargets) * 100) : 100;
 
-          // Première pression clavier survenant après l'apparition visuelle du stimulus inattendu
           let firstKeyAfterUsMs = null;
           if (usFirstVisibleElapsedMs !== null) {
             const afterPress = keyPressEvents.find(k => k.elapsed_ms >= usFirstVisibleElapsedMs);
